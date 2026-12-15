@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ChessLens — Interactive Chess &amp; Data Science Lab</title>
+    <meta
+      name="description"
+      content="Explore chess through data science: live square-control heatmaps, piece attack networks, opening risk-reward analytics, tactics radar, a glass-box Web Worker engine, and a free downloadable EPUB field guide."
+    />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('chess_lens_theme');
+          var prefersDark =
+            window.matchMedia &&
+            window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var theme = saved || (prefersDark ? 'dark' : 'light');
+          document.documentElement.setAttribute('data-theme', theme);
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <header class="top-bar">
+        <div class="brand">
+          <img src="./favicon.svg" alt="" class="brand-icon" width="28" height="28" />
+          <div class="brand-text">
+            <span class="brand-name">ChessLens</span>
+            <span class="brand-tag">Chess × Data Science</span>
+          </div>
+        </div>
+
+        <nav class="main-nav" aria-label="Primary sections">
+          <button type="button" class="nav-tab active" data-tab="lab">Board Lab</button>
+          <button type="button" class="nav-tab" data-tab="openings">Openings</button>
+          <button type="button" class="nav-tab" data-tab="tactics">Tactics</button>
+          <button type="button" class="nav-tab" data-tab="play">Play AI</button>
+          <button type="button" class="nav-tab" data-tab="library">Library &amp; ePub</button>
+        </nav>
+
+        <div class="header-actions">
+          <button
+            type="button"
+            id="sound-toggle"
+            class="icon-btn"
+            aria-label="Toggle sound effects"
+            title="Toggle sound effects"
+          >
+            🔊 Sound
+          </button>
+          <button
+            type="button"
+            id="theme-toggle"
+            class="icon-btn"
+            aria-label="Toggle light or dark theme"
+            title="Toggle Light / Dark theme"
+          >
+            🌙 Dark
+          </button>
+        </div>
+      </header>
+
+      <main class="main-content">
+        <section id="tab-lab" class="tab-panel"></section>
+        <section id="tab-openings" class="tab-panel" hidden></section>
+        <section id="tab-tactics" class="tab-panel" hidden></section>
+        <section id="tab-play" class="tab-panel" hidden></section>
+        <section id="tab-library" class="tab-panel" hidden></section>
+      </main>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
