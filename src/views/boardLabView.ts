@@ -310,19 +310,31 @@ export class BoardLabView {
       this.refreshDynamic();
     });
 
+    const setDrawer = (drawer: 'none' | 'online' | 'import'): void => {
+      if (this.onlinePanel) this.onlinePanel.hidden = drawer !== 'online';
+      if (this.importPanel) this.importPanel.hidden = drawer !== 'import';
+      this.container.querySelector('#lab-online-btn')?.classList.toggle('active', drawer === 'online');
+      this.container.querySelector('#lab-import-btn')?.classList.toggle('active', drawer === 'import');
+      if (drawer === 'online') {
+        this.container.querySelector<HTMLInputElement>('#lab-online-user')?.focus();
+      } else if (drawer === 'import') {
+        this.container.querySelector<HTMLTextAreaElement>('#lab-import-text')?.focus();
+      }
+    };
+
     this.container.querySelector('#lab-import-btn')?.addEventListener('click', () => {
-      if (this.onlinePanel) this.onlinePanel.hidden = true;
-      if (this.importPanel) this.importPanel.hidden = !this.importPanel.hidden;
+      const next = this.importPanel?.hidden ? 'import' : 'none';
+      setDrawer(next);
     });
     this.container.querySelector('#lab-import-cancel')?.addEventListener('click', () => {
-      if (this.importPanel) this.importPanel.hidden = true;
+      setDrawer('none');
     });
     this.container.querySelector('#lab-online-btn')?.addEventListener('click', () => {
-      if (this.importPanel) this.importPanel.hidden = true;
-      if (this.onlinePanel) this.onlinePanel.hidden = !this.onlinePanel.hidden;
+      const next = this.onlinePanel?.hidden ? 'online' : 'none';
+      setDrawer(next);
     });
     this.container.querySelector('#lab-online-close')?.addEventListener('click', () => {
-      if (this.onlinePanel) this.onlinePanel.hidden = true;
+      setDrawer('none');
     });
     this.container.querySelectorAll<HTMLButtonElement>('#lab-online-platform .seg-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -370,7 +382,10 @@ export class BoardLabView {
         this.importError.hidden = !err;
         this.importError.textContent = err ?? '';
       }
-      if (!err && this.importPanel) this.importPanel.hidden = true;
+      if (!err && this.importPanel) {
+        this.importPanel.hidden = true;
+        this.container.querySelector('#lab-import-btn')?.classList.remove('active');
+      }
     });
 
     this.container.querySelectorAll<HTMLButtonElement>('#lab-net-filter-seg .seg-btn').forEach((btn) => {
@@ -727,6 +742,7 @@ export class BoardLabView {
           this.selectedSquare = null;
           this.hoverSquare = null;
           if (this.onlinePanel) this.onlinePanel.hidden = true;
+          this.container.querySelector('#lab-online-btn')?.classList.remove('active');
           this.refreshAll();
         } catch {
           if (statusEl) {
