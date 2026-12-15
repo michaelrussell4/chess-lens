@@ -3,12 +3,18 @@ import { playMoveSfx } from '../audio/sfx';
 import {
   renderNetworkGraph,
   renderTelemetryChart,
+  renderWdlBar,
   type NetworkEdgeFilter,
   type TelemetryMetric
 } from '../analytics/charts';
 import { computeGameTelemetry, type PlyTelemetry } from '../analytics/telemetry';
 import { ChessBoardView, type BoardOverlayMode } from '../chess/boardView';
 import { MASTER_GAMES } from '../data/games';
+import {
+  fetchOnlinePlayerGames,
+  type OnlinePlatform,
+  type PlayerScoutSummary
+} from '../data/onlineGames';
 import { formatCp } from '../engine/eval';
 
 export class BoardLabView {
@@ -35,6 +41,11 @@ export class BoardLabView {
   private statusMount: HTMLElement | null = null;
   private importPanel: HTMLElement | null = null;
   private importError: HTMLElement | null = null;
+  private onlinePanel: HTMLElement | null = null;
+  private onlinePlatform: OnlinePlatform = 'lichess';
+  private onlineLoading = false;
+  private onlineError: string | null = null;
+  private onlineSummary: PlayerScoutSummary | null = null;
   private mounted = false;
 
   constructor(container: HTMLElement) {
@@ -164,8 +175,28 @@ export class BoardLabView {
         <div class="toolbar-actions">
           <button type="button" class="btn btn-ghost btn-sm" id="lab-nums-btn" title="Toggle numeric square control deltas"># Numbers</button>
           <button type="button" class="btn btn-ghost btn-sm" id="lab-flip-btn" title="Flip chessboard">⇅ Flip</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="lab-online-btn" title="Pull games directly from Lichess or Chess.com">☁ Lichess / Chess.com</button>
           <button type="button" class="btn btn-ghost btn-sm" id="lab-import-btn">⇩ Paste PGN / FEN</button>
         </div>
+      </div>
+
+      <div id="lab-online-panel" class="card online-panel" hidden>
+        <div class="online-controls">
+          <div class="segmented" id="lab-online-platform" role="group" aria-label="Chess platform">
+            <button type="button" class="seg-btn active" data-plat="lichess">Lichess</button>
+            <button type="button" class="seg-btn" data-plat="chesscom">Chess.com</button>
+          </div>
+          <input type="text" id="lab-online-user" class="text-input online-user-input" placeholder="Username (e.g. DrNykterstein)" />
+          <button type="button" class="btn btn-primary btn-sm" id="lab-online-fetch">Fetch Recent Games</button>
+          <div class="online-presets">
+            <span class="muted-hint">Try:</span>
+            <button type="button" class="filter-chip" data-try-plat="lichess" data-try-user="DrNykterstein">DrNykterstein (Lichess)</button>
+            <button type="button" class="filter-chip" data-try-plat="chesscom" data-try-user="hikaru">hikaru (Chess.com)</button>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="lab-online-close" style="margin-left:auto">Close</button>
+        </div>
+        <div id="lab-online-status" class="muted-hint" hidden></div>
+        <div id="lab-online-results" hidden></div>
       </div>
 
       <div id="lab-import-panel" class="card import-panel" hidden>
@@ -253,6 +284,7 @@ export class BoardLabView {
     this.statusMount = this.container.querySelector('#lab-board-status');
     this.importPanel = this.container.querySelector('#lab-import-panel');
     this.importError = this.container.querySelector('#lab-import-err');
+    this.onlinePanel = this.container.querySelector('#lab-online-panel');
 
     const gameSel = this.container.querySelector<HTMLSelectElement>('#lab-game-select')!;
     gameSel.addEventListener('change', () => {
@@ -279,10 +311,57 @@ export class BoardLabView {
     });
 
     this.container.querySelector('#lab-import-btn')?.addEventListener('click', () => {
+      if (this.onlinePanel) this.onlinePanel.hidden = true;
       if (this.importPanel) this.importPanel.hidden = !this.importPanel.hidden;
     });
     this.container.querySelector('#lab-import-cancel')?.addEventListener('click', () => {
       if (this.importPanel) this.importPanel.hidden = true;
+    });
+    this.container.querySelector('#lab-online-btn')?.addEventListener('click', () => {
+      if (this.importPanel) this.importPanel.hidden = true;
+      if (this.onlinePanel) this.onlinePanel.hidden = !this.onlinePanel.hidden;
+    });
+    this.container.querySelector('#lab-online-close')?.addEventListener('click', () => {
+      if (this.onlinePanel) this.onlinePanel.hidden = true;
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('#lab-online-platform .seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.onlinePlatform = (btn.dataset.plat as OnlinePlatform) ?? 'lichess';
+        this.container.querySelectorAll('#lab-online-platform .seg-btn').forEach((b) =>
+          b.classList.toggle('active', b === btn)
+        );
+        const inp = this.container.querySelector<HTMLInputElement>('#lab-online-user');
+        if (inp) {
+          inp.placeholder =
+            this.onlinePlatform === 'lichess'
+              ? 'Username (e.g. DrNykterstein)'
+              : 'Username (e.g. hikaru)';
+        }
+      });
+    });
+    this.container.querySelector('#lab-online-fetch')?.addEventListener('click', () => {
+      const user = this.container.querySelector<HTMLInputElement>('#lab-online-user')?.value ?? '';
+      void this.runOnlineScout(this.onlinePlatform, user);
+    });
+    this.container.querySelector<HTMLInputElement>('#lab-online-user')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const user = (e.target as HTMLInputElement).value;
+        void this.runOnlineScout(this.onlinePlatform, user);
+      }
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-try-user]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const plat = (btn.dataset.tryPlat as OnlinePlatform) ?? 'lichess';
+        const user = btn.dataset.tryUser ?? '';
+        this.onlinePlatform = plat;
+        this.container.querySelectorAll<HTMLButtonElement>('#lab-online-platform .seg-btn').forEach((b) =>
+          b.classList.toggle('active', b.dataset.plat === plat)
+        );
+        const inp = this.container.querySelector<HTMLInputElement>('#lab-online-user');
+        if (inp) inp.value = user;
+        void this.runOnlineScout(plat, user);
+      });
     });
     this.container.querySelector('#lab-import-load')?.addEventListener('click', () => {
       const txt = this.container.querySelector<HTMLTextAreaElement>('#lab-import-text')?.value ?? '';
@@ -535,6 +614,129 @@ export class BoardLabView {
 
     const activeEl = this.movesMount.querySelector<HTMLElement>('.move-chip.active');
     activeEl?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  private async runOnlineScout(platform: OnlinePlatform, username: string): Promise<void> {
+    this.onlineLoading = true;
+    this.onlineError = null;
+    this.renderOnlineScout();
+    try {
+      this.onlineSummary = await fetchOnlinePlayerGames(platform, username, 15);
+      this.onlineError = null;
+    } catch (err) {
+      this.onlineError = err instanceof Error ? err.message : 'Failed to fetch online games.';
+    } finally {
+      this.onlineLoading = false;
+      this.renderOnlineScout();
+    }
+  }
+
+  private renderOnlineScout(): void {
+    const statusEl = this.container.querySelector<HTMLElement>('#lab-online-status');
+    const resultsEl = this.container.querySelector<HTMLElement>('#lab-online-results');
+    const fetchBtn = this.container.querySelector<HTMLButtonElement>('#lab-online-fetch');
+    if (fetchBtn) fetchBtn.disabled = this.onlineLoading;
+
+    if (statusEl) {
+      if (this.onlineLoading) {
+        statusEl.hidden = false;
+        statusEl.className = 'muted-hint';
+        statusEl.textContent = `Fetching recent standard games from ${this.onlinePlatform === 'lichess' ? 'Lichess' : 'Chess.com'}...`;
+      } else if (this.onlineError) {
+        statusEl.hidden = false;
+        statusEl.className = 'error-text';
+        statusEl.textContent = this.onlineError;
+      } else {
+        statusEl.hidden = true;
+        statusEl.textContent = '';
+      }
+    }
+
+    if (!resultsEl) return;
+    if (!this.onlineSummary || this.onlineError) {
+      resultsEl.hidden = true;
+      resultsEl.innerHTML = '';
+      return;
+    }
+
+    const s = this.onlineSummary;
+    const platLabel = s.platform === 'lichess' ? 'Lichess' : 'Chess.com';
+    const esc = (v: string) =>
+      v.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+
+    resultsEl.hidden = false;
+    resultsEl.innerHTML = `
+      <div class="online-summary">
+        <div class="online-sum-stat">
+          <span><strong>${esc(s.username)}</strong> (${platLabel} · ${s.games.length} recent)</span>
+          <div class="wdl-labels">
+            <span>W ${s.winPct}% (${s.wins})</span>
+            <span>D ${s.drawPct}% (${s.draws})</span>
+            <span>L ${s.lossPct}% (${s.losses})</span>
+          </div>
+          ${renderWdlBar(s.winPct, s.drawPct, s.lossPct)}
+        </div>
+        <div class="online-sum-stat">
+          <span class="kpi-label">Avg Opponent Elo</span>
+          <strong>${s.avgOpponentRating ? s.avgOpponentRating : '—'}</strong>
+          <span class="muted-hint">Click any game below to analyze</span>
+        </div>
+        <div class="online-sum-stat">
+          <span class="kpi-label">Top Openings</span>
+          <div class="online-openings-chips">
+            ${s.topOpenings
+              .map((o) => `<span class="eco-tag">${esc(o.name)} (${o.count})</span>`)
+              .join('')}
+          </div>
+        </div>
+      </div>
+      <div class="online-games-list" style="margin-top:7px">
+        ${s.games
+          .map(
+            (g, idx) => `
+          <button type="button" class="online-game-item" data-og-idx="${idx}">
+            <div class="online-game-top">
+              <span><strong>${esc(g.whiteName)}</strong>${g.whiteRating ? ` (${g.whiteRating})` : ''} vs <strong>${esc(g.blackName)}</strong>${g.blackRating ? ` (${g.blackRating})` : ''}</span>
+              <span class="online-res-badge ${g.playerResult}">${g.playerResult} · ${g.resultLabel}</span>
+            </div>
+            <div class="online-game-sub">
+              <span>${esc(g.opening)}</span>
+              <span>${g.speed}${typeof g.accuracy === 'number' ? ` · ${g.accuracy.toFixed(0)}% acc` : ''} · ${g.dateLabel}</span>
+            </div>
+          </button>
+        `
+          )
+          .join('')}
+      </div>
+    `;
+
+    resultsEl.querySelectorAll<HTMLButtonElement>('[data-og-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.ogIdx);
+        const game = s.games[idx];
+        if (!game) return;
+        try {
+          const { series, biggestTurningPoint } = computeGameTelemetry(game.pgn);
+          this.series = series;
+          this.orientation = game.playerColor;
+          this.activePly =
+            biggestTurningPoint && biggestTurningPoint.swing >= 6
+              ? biggestTurningPoint.ply
+              : series.length - 1;
+          this.customTitle = `${platLabel}: ${game.whiteName} vs ${game.blackName}`;
+          this.selectedSquare = null;
+          this.hoverSquare = null;
+          if (this.onlinePanel) this.onlinePanel.hidden = true;
+          this.refreshAll();
+        } catch {
+          if (statusEl) {
+            statusEl.hidden = false;
+            statusEl.className = 'error-text';
+            statusEl.textContent = 'Could not parse PGN for this game.';
+          }
+        }
+      });
+    });
   }
 }
 
