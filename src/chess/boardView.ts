@@ -160,14 +160,53 @@ export class ChessBoardView {
     const focus = this.opts.focusSquare ?? this.selectedSquare;
 
     if (showVectors && graph) {
-      // Filter edges if focus square is selected; otherwise top 12 highest-tension edges (attacks + xrays)
       let edges = graph.edges;
       if (focus) {
         edges = edges.filter((e) => e.from === focus || e.to === focus);
       } else {
-        edges = edges
+        const tactical = edges
           .filter((e) => e.kind === 'attack' || e.kind === 'xray')
           .slice(0, 14);
+        edges = tactical;
+        if (tactical.length < 4) {
+          // Quiet or early opening position: add active central influence rays + non-king defenses so Vectors is always rich
+          const nonKingDefenses = graph.edges
+            .filter((e) => e.kind === 'defend' && e.fromType !== 'k' && e.toType !== 'k')
+            .slice(0, 4);
+          edges = [...tactical, ...nonKingDefenses];
+
+          for (const ray of graph.controlRays.slice(0, 8)) {
+            const p1 = this.squareCenterPct(ray.from);
+            const p2 = this.squareCenterPct(ray.to);
+            arrows.push({
+              x1: p1.x,
+              y1: p1.y,
+              x2: p2.x,
+              y2: p2.y,
+              stroke: '#0ea5e9',
+              marker: 'arrow-cyan',
+              dash: '1.8 1.2',
+              opacity: 0.72
+            });
+          }
+        }
+      }
+
+      if (focus && edges.length === 0) {
+        for (const ray of graph.controlRays.filter((r) => r.from === focus).slice(0, 6)) {
+          const p1 = this.squareCenterPct(ray.from);
+          const p2 = this.squareCenterPct(ray.to);
+          arrows.push({
+            x1: p1.x,
+            y1: p1.y,
+            x2: p2.x,
+            y2: p2.y,
+            stroke: '#0ea5e9',
+            marker: 'arrow-cyan',
+            dash: '1.8 1.2',
+            opacity: 0.85
+          });
+        }
       }
 
       for (const e of edges) {
@@ -239,6 +278,9 @@ export class ChessBoardView {
           </marker>
           <marker id="arrow-violet" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4.2" markerHeight="4.2" orient="auto-start-reverse">
             <path d="M 0 1 L 10 5 L 0 9 z" fill="#8b5cf6"/>
+          </marker>
+          <marker id="arrow-cyan" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4.2" markerHeight="4.2" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#0ea5e9"/>
           </marker>
           <marker id="arrow-amber" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4.6" markerHeight="4.6" orient="auto-start-reverse">
             <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b"/>

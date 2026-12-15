@@ -47,4 +47,13 @@ describe('Board Graph & Telemetry Analytics', () => {
     expect(series[series.length - 1].winProbWhite).toBeGreaterThan(99);
     expect(biggestTurningPoint).not.toBeNull();
   });
+
+  it('produces non-empty central controlRays on quiet openings like Nimzo-Indian Ply 5', () => {
+    const nimzo = new Chess();
+    for (const san of ['d4', 'Nf6', 'c4', 'e6', 'Nc3']) {
+      nimzo.move(san);
+    }
+    const g = analyzeBoardGraph(nimzo);
+    expect(g.controlRays.length).toBeGreaterThan(0);
+  });
 });

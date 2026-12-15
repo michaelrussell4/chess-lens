@@ -73,8 +73,8 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 8px 18px;
+  gap: 10px;
+  padding: 5px 14px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   position: sticky;
@@ -165,9 +165,9 @@ textarea {
 .main-content {
   flex: 1;
   width: 100%;
-  max-width: 1380px;
+  max-width: 1420px;
   margin: 0 auto;
-  padding: 12px 16px 20px;
+  padding: 8px 14px 12px;
 }
 
 .tab-panel[hidden] {
@@ -179,7 +179,7 @@ textarea {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 12px;
+  padding: 9px 11px;
   box-shadow: var(--shadow);
 }
 
@@ -187,8 +187,8 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
+  gap: 6px;
+  margin-bottom: 6px;
   flex-wrap: wrap;
 }
 
@@ -313,22 +313,22 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
-  margin-bottom: 12px;
-  padding: 9px 12px;
+  margin-bottom: 8px;
+  padding: 6px 10px;
 }
 
 .toolbar-group,
 .toolbar-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex-wrap: wrap;
 }
 
 .import-panel {
-  margin-bottom: 12px;
+  margin-bottom: 8px;
 }
 
 .import-row {
@@ -351,8 +351,8 @@ textarea {
 
 .lab-grid {
   display: grid;
-  grid-template-columns: minmax(340px, 460px) 1fr;
-  gap: 12px;
+  grid-template-columns: minmax(290px, 416px) 1fr;
+  gap: 10px;
   align-items: start;
 }
 
@@ -360,13 +360,13 @@ textarea {
 .lab-right {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 }
 
 .board-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .board-status-row {
@@ -411,9 +411,13 @@ textarea {
 
 /* Chessboard */
 .board-mount {
-  width: 100%;
-  max-width: 436px;
+  width: min(100%, calc(100vh - 235px), 416px);
+  min-width: 248px;
   margin: 0 auto;
+}
+
+.lab-left .board-mount {
+  width: min(100%, calc(100vh - 332px), 372px);
 }
 
 .chessboard-frame {
@@ -652,6 +656,7 @@ textarea {
 
 .sw-green { background: var(--success); }
 .sw-red { background: var(--danger); }
+.sw-cyan { background: #0ea5e9; }
 .sw-amber { background: var(--warning); }
 .sw-violet { background: var(--violet); }
 
@@ -659,11 +664,11 @@ textarea {
 .move-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 8px;
-  max-height: 120px;
+  gap: 3px 7px;
+  max-height: 58px;
   overflow-y: auto;
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .move-pair {
@@ -709,10 +714,10 @@ textarea {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 8px 10px;
+  padding: 6px 9px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .kpi-label {
@@ -784,16 +789,16 @@ textarea {
 /* Openings View */
 .op-layout {
   display: grid;
-  grid-template-columns: 270px minmax(330px, 440px) 1fr;
-  gap: 12px;
+  grid-template-columns: 256px minmax(300px, 410px) 1fr;
+  gap: 10px;
   align-items: start;
 }
 
 .op-sidebar {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  max-height: 790px;
+  gap: 7px;
+  max-height: calc(100vh - 74px);
 }
 
 .chip-row {
@@ -825,9 +830,9 @@ textarea {
 .op-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   overflow-y: auto;
-  max-height: 600px;
+  max-height: calc(100vh - 200px);
 }
 
 .op-item {
@@ -872,7 +877,7 @@ textarea {
 .op-right {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 }
 
 .drill-banner {
@@ -981,8 +986,8 @@ textarea {
 .tactics-layout,
 .ai-layout {
   display: grid;
-  grid-template-columns: minmax(340px, 460px) 1fr;
-  gap: 12px;
+  grid-template-columns: minmax(300px, 432px) 1fr;
+  gap: 10px;
   align-items: start;
 }
 
@@ -990,7 +995,7 @@ textarea {
 .ai-right {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 9px;
 }
 
 .puzzle-pills {

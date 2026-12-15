@@ -16,6 +16,7 @@ export interface SearchResult {
   depth: number;
   nodes: number;
   cutoffs: number;
+  pruningEfficiencyPct: number;
   elapsedMs: number;
   nps: number;
   topMoves: CandidateMove[];
@@ -27,7 +28,20 @@ export interface SearchOptions {
   level?: EngineLevel;
   maxDepth?: number;
   timeLimitMs?: number;
+  historyMoves?: string[];
+  multiPv?: number;
 }
+
+type TTFlag = 'EXACT' | 'LOWER' | 'UPPER';
+
+interface TTEntry {
+  depth: number;
+  score: number;
+  flag: TTFlag;
+  bestSan: string | null;
+}
+
+const MAX_TT_SIZE = 40000;
 
 const PIECE_ORDER_VAL: Record<PieceSymbol, number> = {
   p: 100,
@@ -56,14 +70,18 @@ function bookKey(fen: string): string {
   return fen.split(' ').slice(0, 3).join(' ');
 }
 
+function ttKey(fen: string): string {
+  return fen.split(' ').slice(0, 4).join(' ');
+}
+
 function levelParams(level: EngineLevel): { maxDepth: number; timeLimitMs: number; randomness: number } {
   switch (level) {
     case 'casual':
-      return { maxDepth: 2, timeLimitMs: 350, randomness: 65 };
+      return { maxDepth: 2, timeLimitMs: 380, randomness: 55 };
     case 'club':
-      return { maxDepth: 3, timeLimitMs: 900, randomness: 16 };
+      return { maxDepth: 3, timeLimitMs: 950, randomness: 14 };
     case 'tactician':
-      return { maxDepth: 4, timeLimitMs: 1800, randomness: 0 };
+      return { maxDepth: 4, timeLimitMs: 1850, randomness: 0 };
     case 'master':
       return { maxDepth: 5, timeLimitMs: 2800, randomness: 0 };
   }
@@ -73,37 +91,31 @@ function isCheckSan(san: string): boolean {
   return san.includes('+') || san.includes('#');
 }
 
-function scoreMoveOrdering(m: Move): number {
-  let score = 0;
-  if (m.san.includes('#')) {
-    return 1000000;
+function buildChessWithHistory(fen: string, historyMoves?: string[]): Chess {
+  if (historyMoves && historyMoves.length > 0) {
+    try {
+      const replay = new Chess();
+      for (const san of historyMoves) {
+        replay.move(san);
+      }
+      if (ttKey(replay.fen()) === ttKey(fen)) {
+        return replay;
+      }
+    } catch {
+      // Fall back to direct FEN load
+    }
   }
-  if (m.captured) {
-    score += 10 * PIECE_ORDER_VAL[m.captured] - PIECE_ORDER_VAL[m.piece];
-  }
-  if (m.promotion) {
-    score += PIECE_ORDER_VAL[m.promotion];
-  }
-  if (m.san.includes('+')) {
-    score += 95;
-  }
-  if (m.san.startsWith('O-O')) {
-    score += 60;
-  }
-  return score;
-}
-
-function orderMoves(moves: Move[]): Move[] {
-  return [...moves].sort((a, b) => scoreMoveOrdering(b) - scoreMoveOrdering(a));
+  return new Chess(fen);
 }
 
 export function findBestMove(fen: string, options: SearchOptions = {}): SearchResult {
   const start = performance.now();
-  const chess = new Chess(fen);
+  const chess = buildChessWithHistory(fen, options.historyMoves);
   const level = options.level ?? 'club';
   const preset = levelParams(level);
   const maxDepth = options.maxDepth ?? preset.maxDepth;
   const timeLimitMs = options.timeLimitMs ?? preset.timeLimitMs;
+  const multiPvCount = Math.max(1, Math.min(3, options.multiPv ?? 3));
   const deadline = start + timeLimitMs;
 
   const legalMoves = chess.moves({ verbose: true });
@@ -116,6 +128,7 @@ export function findBestMove(fen: string, options: SearchOptions = {}): SearchRe
       depth: 0,
       nodes: 1,
       cutoffs: 0,
+      pruningEfficiencyPct: 0,
       elapsedMs: Math.max(1, Math.round(performance.now() - start)),
       nps: 0,
       topMoves: [],
@@ -124,19 +137,19 @@ export function findBestMove(fen: string, options: SearchOptions = {}): SearchRe
     };
   }
 
-  // Opening book check (skip on master/tactician if maxDepth explicitly requested for testing, or allow cleanly)
+  // Opening book check (skipped if skipBook explicitly set)
   const bookCandidates = OPENING_BOOK[bookKey(fen)];
-  if (bookCandidates && level !== 'master' && options.maxDepth === undefined) {
+  if (bookCandidates && level !== 'master') {
     const validBook = bookCandidates.filter((san) => legalMoves.some((m) => m.san === san));
     if (validBook.length > 0) {
       const pickSan = validBook[Math.floor(Math.random() * validBook.length)];
       const pickMove = legalMoves.find((m) => m.san === pickSan)!;
-      const topMoves: CandidateMove[] = validBook.map((san, idx) => {
+      const topMoves: CandidateMove[] = validBook.slice(0, 3).map((san, idx) => {
         const mv = legalMoves.find((m) => m.san === san)!;
         return {
           san,
           uci: `${mv.from}${mv.to}${mv.promotion ?? ''}`,
-          cp: breakdown.totalCp - idx * 4
+          cp: breakdown.totalCp - idx * 5
         };
       });
       return {
@@ -146,6 +159,7 @@ export function findBestMove(fen: string, options: SearchOptions = {}): SearchRe
         depth: 1,
         nodes: validBook.length,
         cutoffs: 0,
+        pruningEfficiencyPct: 0,
         elapsedMs: Math.max(1, Math.round(performance.now() - start)),
         nps: validBook.length * 1000,
         topMoves,
@@ -159,9 +173,35 @@ export function findBestMove(fen: string, options: SearchOptions = {}): SearchRe
   let cutoffs = 0;
   let aborted = false;
 
+  const tt = new Map<string, TTEntry>();
+  const killers: Array<[string | null, string | null]> = Array.from({ length: 16 }, () => [null, null]);
+
   const evalTurnPov = (): number => {
     const whiteCp = evaluateFast(chess).totalCp;
     return chess.turn() === 'w' ? whiteCp : -whiteCp;
+  };
+
+  const scoreMove = (m: Move, ply: number, ttBestSan: string | null): number => {
+    if (m.san.includes('#')) return 1000000;
+    if (ttBestSan && m.san === ttBestSan) return 900000;
+    let score = 0;
+    if (m.captured) {
+      score += 10000 + 10 * PIECE_ORDER_VAL[m.captured] - PIECE_ORDER_VAL[m.piece];
+    }
+    if (m.promotion) {
+      score += 8000 + PIECE_ORDER_VAL[m.promotion];
+    }
+    if (ply < killers.length) {
+      if (killers[ply][0] === m.san) score += 4500;
+      else if (killers[ply][1] === m.san) score += 3500;
+    }
+    if (m.san.includes('+')) score += 400;
+    if (m.san.startsWith('O-O')) score += 160;
+    return score;
+  };
+
+  const orderMoves = (moves: Move[], ply: number, ttBestSan: string | null): Move[] => {
+    return [...moves].sort((a, b) => scoreMove(b, ply, ttBestSan) - scoreMove(a, ply, ttBestSan));
   };
 
   const quiescence = (alpha: number, beta: number, qDepth: number): number => {
@@ -182,7 +222,9 @@ export function findBestMove(fen: string, options: SearchOptions = {}): SearchRe
     if (qDepth <= 0) return alpha;
 
     const captures = orderMoves(
-      chess.moves({ verbose: true }).filter((m) => Boolean(m.captured || m.promotion))
+      chess.moves({ verbose: true }).filter((m) => Boolean(m.captured || m.promotion)),
+      15,
+      null
     );
 
     for (const mv of captures) {
@@ -207,18 +249,41 @@ export function findBestMove(fen: string, options: SearchOptions = {}): SearchRe
     }
 
     if (depth <= 0) {
-      return wasTactical ? quiescence(alpha, beta, 2) : evalTurnPov();
+      return wasTactical ? quiescence(alpha, beta, 1) : evalTurnPov();
+    }
+
+    if (ply <= 3 && (chess.isThreefoldRepetition() || chess.isInsufficientMaterial())) {
+      // Gentle contempt against draws when evaluation is clearly ahead
+      const stand = evalTurnPov();
+      return stand > 60 ? -25 : 0;
+    }
+
+    const key = ttKey(chess.fen());
+    const cached = tt.get(key);
+    let ttBestSan: string | null = cached?.bestSan ?? null;
+
+    if (cached && cached.depth >= depth && Math.abs(cached.score) < MATE_SCORE - 500) {
+      if (cached.flag === 'EXACT') return cached.score;
+      if (cached.flag === 'LOWER' && cached.score >= beta) {
+        cutoffs += 1;
+        return cached.score;
+      }
+      if (cached.flag === 'UPPER' && cached.score <= alpha) {
+        cutoffs += 1;
+        return cached.score;
+      }
     }
 
     const moves = chess.moves({ verbose: true });
     if (moves.length === 0) {
       return chess.inCheck() ? -MATE_SCORE + ply : 0;
     }
-    if (ply <= 2 && (chess.isThreefoldRepetition() || chess.isInsufficientMaterial())) {
-      return 0;
-    }
 
-    const ordered = orderMoves(moves);
+    const origAlpha = alpha;
+    const ordered = orderMoves(moves, ply, ttBestSan);
+    let bestScore = -MATE_SCORE - 100;
+    let bestSan: string | null = null;
+
     for (const mv of ordered) {
       if (mv.san.includes('#')) {
         cutoffs += 1;
@@ -229,25 +294,43 @@ export function findBestMove(fen: string, options: SearchOptions = {}): SearchRe
       const score = -negamax(depth - 1, -beta, -alpha, ply + 1, tactical);
       chess.undo();
       if (aborted) return alpha;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestSan = mv.san;
+      }
       if (score >= beta) {
         cutoffs += 1;
+        if (!mv.captured && !mv.promotion && ply < killers.length && killers[ply][0] !== mv.san) {
+          killers[ply][1] = killers[ply][0];
+          killers[ply][0] = mv.san;
+        }
+        if (tt.size < MAX_TT_SIZE) {
+          tt.set(key, { depth, score: bestScore, flag: 'LOWER', bestSan });
+        }
         return beta;
       }
       if (score > alpha) alpha = score;
     }
+
+    if (tt.size < MAX_TT_SIZE) {
+      const flag: TTFlag = bestScore <= origAlpha ? 'UPPER' : 'EXACT';
+      tt.set(key, { depth, score: bestScore, flag, bestSan });
+    }
     return alpha;
   };
 
-  const orderedRoot = orderMoves(legalMoves);
+  const orderedRoot = orderMoves(legalMoves, 0, null);
   let completedDepth = 0;
-  let scoredRoot: Array<{ move: Move; scoreTurnPov: number }> = orderedRoot.map((m) => ({
+  let scoredRoot: Array<{ move: Move; scoreTurnPov: number; exact: boolean }> = orderedRoot.map((m) => ({
     move: m,
-    scoreTurnPov: 0
+    scoreTurnPov: 0,
+    exact: false
   }));
 
   for (let d = 1; d <= maxDepth; d++) {
     aborted = false;
-    const currentPass: Array<{ move: Move; scoreTurnPov: number }> = [];
+    const currentPass: Array<{ move: Move; scoreTurnPov: number; exact: boolean }> = [];
     const rootOrder =
       d === 1
         ? orderedRoot
@@ -260,36 +343,58 @@ export function findBestMove(fen: string, options: SearchOptions = {}): SearchRe
             })
             .map((x) => x.move);
 
-    let alpha = -MATE_SCORE - 100;
     const beta = MATE_SCORE + 100;
+    const exactTopScores: number[] = [];
 
     for (const mv of rootOrder) {
+      if (mv.san.includes('#')) {
+        nodes += 1;
+        cutoffs += 1;
+        currentPass.push({ move: mv, scoreTurnPov: MATE_SCORE - 1, exact: true });
+        scoredRoot = currentPass.sort((a, b) => b.scoreTurnPov - a.scoreTurnPov);
+        completedDepth = d;
+        aborted = false;
+        break;
+      }
+
       const tactical = Boolean(mv.captured || mv.promotion || isCheckSan(mv.san));
       chess.move(mv);
-      // Use PVS at root: null-window scout after best move, full re-search only if it improves alpha
+
+      // True Multi-PV: get exact score for first K candidates, then use K-th score as alpha bound
+      const needExactWindow = exactTopScores.length < multiPvCount;
+      const pvFloor = needExactWindow ? -MATE_SCORE - 100 : exactTopScores[multiPvCount - 1];
+
       let score: number;
-      if (currentPass.length === 0) {
-        score = -negamax(d - 1, -beta, -alpha, 1, tactical);
+      let isExact = true;
+      if (needExactWindow) {
+        score = -negamax(d - 1, -beta, -pvFloor, 1, tactical);
       } else {
-        score = -negamax(d - 1, -alpha - 1, -alpha, 1, tactical);
-        if (!aborted && score > alpha) {
-          score = -negamax(d - 1, -beta, -alpha, 1, tactical);
+        score = -negamax(d - 1, -pvFloor - 1, -pvFloor, 1, tactical);
+        if (!aborted && score > pvFloor) {
+          score = -negamax(d - 1, -beta, -pvFloor, 1, tactical);
+        } else {
+          isExact = false;
         }
       }
       chess.undo();
       if (aborted) break;
 
-      if (score > alpha) {
-        alpha = score;
-        currentPass.push({ move: mv, scoreTurnPov: score });
-        if (score > MATE_SCORE - 50) {
-          scoredRoot = currentPass.sort((a, b) => b.scoreTurnPov - a.scoreTurnPov);
-          completedDepth = d;
-          aborted = false;
-          break;
-        }
-      } else {
-        currentPass.push({ move: mv, scoreTurnPov: alpha - 100 });
+      if (isExact) {
+        exactTopScores.push(score);
+        exactTopScores.sort((a, b) => b - a);
+      }
+
+      currentPass.push({
+        move: mv,
+        scoreTurnPov: isExact ? score : pvFloor - 15,
+        exact: isExact
+      });
+
+      if (score > MATE_SCORE - 50) {
+        scoredRoot = currentPass.sort((a, b) => b.scoreTurnPov - a.scoreTurnPov);
+        completedDepth = d;
+        aborted = false;
+        break;
       }
     }
 
@@ -298,19 +403,24 @@ export function findBestMove(fen: string, options: SearchOptions = {}): SearchRe
     }
 
     if (!aborted && currentPass.length === rootOrder.length) {
-      scoredRoot = currentPass.sort((a, b) => b.scoreTurnPov - a.scoreTurnPov);
+      scoredRoot = currentPass.sort((a, b) => {
+        if (b.scoreTurnPov !== a.scoreTurnPov) return b.scoreTurnPov - a.scoreTurnPov;
+        return Number(b.exact) - Number(a.exact);
+      });
       completedDepth = d;
     } else {
       break;
     }
   }
 
-  // Apply gentle stochasticity on Casual/Club when top moves are close
+  // Apply gentle stochasticity on Casual/Club only among genuinely close exact Multi-PV contenders
   let chosen = scoredRoot[0];
   if (preset.randomness > 0 && scoredRoot.length > 1) {
     const bestScore = scoredRoot[0].scoreTurnPov;
     if (bestScore < MATE_SCORE - 200) {
-      const pool = scoredRoot.filter((c) => bestScore - c.scoreTurnPov <= preset.randomness);
+      const pool = scoredRoot.filter(
+        (c) => c.exact && bestScore - c.scoreTurnPov <= preset.randomness
+      );
       if (pool.length > 1) {
         chosen = pool[Math.floor(Math.random() * Math.min(3, pool.length))];
       }
@@ -320,6 +430,7 @@ export function findBestMove(fen: string, options: SearchOptions = {}): SearchRe
   const sideSign = chess.turn() === 'w' ? 1 : -1;
   const elapsedMs = Math.max(1, Math.round(performance.now() - start));
   const nps = Math.round((nodes * 1000) / elapsedMs);
+  const pruningEfficiencyPct = nodes > 0 ? Math.min(99, Math.round((cutoffs / nodes) * 100)) : 0;
 
   const topMoves: CandidateMove[] = scoredRoot.slice(0, 3).map((item) => ({
     san: item.move.san,
@@ -338,6 +449,7 @@ export function findBestMove(fen: string, options: SearchOptions = {}): SearchRe
     depth: Math.max(1, completedDepth),
     nodes,
     cutoffs,
+    pruningEfficiencyPct,
     elapsedMs,
     nps,
     topMoves,

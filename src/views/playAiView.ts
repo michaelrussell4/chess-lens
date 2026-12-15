@@ -42,9 +42,13 @@ export class PlayAiView {
         type: 'module'
       });
       this.worker.addEventListener('message', (e: MessageEvent<EngineWorkerResponse>) => {
-        const { requestId, result } = e.data;
+        const { requestId, mode, result } = e.data;
         if (requestId !== this.activeRequestId) return;
-        this.applyEngineReply(result);
+        if (mode === 'hint') {
+          this.applyHintReply(result);
+        } else {
+          this.applyEngineReply(result);
+        }
       });
     } catch {
       this.worker = null;
@@ -146,14 +150,7 @@ export class PlayAiView {
     });
     this.container.querySelector('#ai-hint-btn')?.addEventListener('click', () => {
       if (this.chess.isGameOver() || this.thinking) return;
-      const hintRes = findBestMove(this.chess.fen(), { level: 'club', maxDepth: 3 });
-      if (hintRes.bestUci) {
-        const from = hintRes.bestUci.slice(0, 2) as Square;
-        const to = hintRes.bestUci.slice(2, 4) as Square;
-        this.hintArrow = [{ from, to, color: '#f59e0b' }];
-        this.lastSearch = hintRes;
-        this.render();
-      }
+      this.requestHintMove();
     });
     this.container.querySelector('#ai-lab-btn')?.addEventListener('click', () => {
       this.callbacks.onSendToBoardLab('Live Game vs Glass-Box Engine', this.chess.history());
@@ -210,19 +207,64 @@ export class PlayAiView {
     this.render();
 
     const fen = this.chess.fen();
+    const historyMoves = this.chess.history();
     const requestId = this.nextRequestId++;
     this.activeRequestId = requestId;
 
     if (this.worker) {
-      const payload: EngineWorkerRequest = { requestId, fen, level: this.level };
+      const payload: EngineWorkerRequest = {
+        requestId,
+        fen,
+        level: this.level,
+        mode: 'play',
+        historyMoves
+      };
       this.worker.postMessage(payload);
     } else {
       setTimeout(() => {
         if (requestId !== this.activeRequestId) return;
-        const result = findBestMove(fen, { level: this.level });
+        const result = findBestMove(fen, { level: this.level, historyMoves });
         this.applyEngineReply(result);
       }, 30);
     }
+  }
+
+  private requestHintMove(): void {
+    this.thinking = true;
+    this.render();
+
+    const fen = this.chess.fen();
+    const historyMoves = this.chess.history();
+    const requestId = this.nextRequestId++;
+    this.activeRequestId = requestId;
+
+    if (this.worker) {
+      const payload: EngineWorkerRequest = {
+        requestId,
+        fen,
+        level: 'club',
+        mode: 'hint',
+        historyMoves
+      };
+      this.worker.postMessage(payload);
+    } else {
+      setTimeout(() => {
+        if (requestId !== this.activeRequestId) return;
+        const result = findBestMove(fen, { level: 'club', maxDepth: 3, historyMoves });
+        this.applyHintReply(result);
+      }, 30);
+    }
+  }
+
+  private applyHintReply(result: SearchResult): void {
+    this.thinking = false;
+    this.lastSearch = result;
+    if (result.bestUci) {
+      const from = result.bestUci.slice(0, 2) as Square;
+      const to = result.bestUci.slice(2, 4) as Square;
+      this.hintArrow = [{ from, to, color: '#f59e0b' }];
+    }
+    this.render();
   }
 
   private applyEngineReply(result: SearchResult): void {
@@ -328,8 +370,8 @@ export class PlayAiView {
           <strong class="kpi-val">${s ? s.nodes.toLocaleString() : '—'}</strong>
         </div>
         <div class="kpi-card">
-          <span class="kpi-label">Alpha-Beta Cutoffs</span>
-          <strong class="kpi-val">${s ? s.cutoffs.toLocaleString() : '—'}</strong>
+          <span class="kpi-label">Beta Cutoffs</span>
+          <strong class="kpi-val">${s ? `${s.cutoffs.toLocaleString()} (${s.pruningEfficiencyPct}%)` : '—'}</strong>
         </div>
         <div class="kpi-card">
           <span class="kpi-label">Speed / Time</span>

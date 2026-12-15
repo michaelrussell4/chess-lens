@@ -34,4 +34,16 @@ describe('Glass-Box PeSTO Alpha-Beta Engine', () => {
     const c = new Chess('4k3/8/8/4q3/8/8/4R3/4K3 w - - 0 1');
     expect(() => c.move(res.bestMove!)).not.toThrow();
   });
+
+  it('produces ordered True Multi-PV top-3 candidate moves with TT telemetry', () => {
+    const res = findBestMove(
+      'r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQK2R w KQkq - 4 5',
+      { level: 'club', maxDepth: 2, multiPv: 3 }
+    );
+    expect(res.bestMove).not.toBeNull();
+    expect(res.topMoves.length).toBe(3);
+    expect(res.topMoves[0].cp).toBeGreaterThanOrEqual(res.topMoves[1].cp);
+    expect(res.topMoves[1].cp).toBeGreaterThanOrEqual(res.topMoves[2].cp);
+    expect(res.nodes).toBeGreaterThan(20);
+  });
 });

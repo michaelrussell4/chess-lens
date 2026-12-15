@@ -19,6 +19,14 @@ export interface PieceNode {
 
 export type EdgeKind = 'attack' | 'defend' | 'xray';
 
+export interface ControlRay {
+  from: Square;
+  to: Square;
+  color: Color;
+  type: PieceSymbol;
+  priority: number;
+}
+
 export interface GraphEdge {
   from: Square;
   to: Square;
@@ -50,6 +58,7 @@ export interface BoardGraphAnalysis {
   squareControl: SquareControl[][]; // [rankIdx 0=rank8 .. 7=rank1][fileIdx 0=a .. 7=h]
   nodes: PieceNode[];
   edges: GraphEdge[];
+  controlRays: ControlRay[];
   hangingPieces: PieceNode[];
   overloadedPieces: PieceNode[];
   zones: ZoneMetrics;
@@ -179,6 +188,7 @@ export function analyzeBoardGraph(chessOrFen: Chess | string): BoardGraphAnalysi
   }
 
   const edges: GraphEdge[] = [];
+  const controlRays: ControlRay[] = [];
   const minAttackerValue = new Map<Square, number>();
 
   const recordTarget = (
@@ -193,7 +203,31 @@ export function analyzeBoardGraph(chessOrFen: Chess | string): BoardGraphAnalysi
 
     if (!allowEdge) return;
     const targetCell = board[tr][tf];
-    if (!targetCell) return;
+    if (!targetCell) {
+      // Collect empty central influence rays for quiet openings/positions
+      const inExtCenter = tf >= 2 && tf <= 5 && tr >= 2 && tr <= 5;
+      if (inExtCenter && fromNode.type !== 'k') {
+        const isSweetCenter = tf >= 3 && tf <= 4 && tr >= 3 && tr <= 4;
+        const devBonus =
+          fromNode.type === 'p'
+            ? 1
+            : fromNode.color === 'w'
+            ? fromNode.rank < 7
+              ? 3
+              : 1
+            : fromNode.rank > 0
+            ? 3
+            : 1;
+        controlRays.push({
+          from: fromNode.square,
+          to: sc.square,
+          color: fromNode.color,
+          type: fromNode.type,
+          priority: (isSweetCenter ? 10 : 4) + devBonus
+        });
+      }
+      return;
+    }
     const targetSq = sc.square;
     const targetNode = nodeMap.get(targetSq);
     if (!targetNode) return;
@@ -379,6 +413,7 @@ export function analyzeBoardGraph(chessOrFen: Chess | string): BoardGraphAnalysi
     squareControl,
     nodes: nodes.sort((a, b) => b.centrality - a.centrality || a.square.localeCompare(b.square)),
     edges,
+    controlRays: controlRays.sort((a, b) => b.priority - a.priority),
     hangingPieces: nodes.filter((n) => n.hanging),
     overloadedPieces: nodes.filter((n) => n.overloaded),
     zones: {

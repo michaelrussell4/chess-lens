@@ -17,6 +17,8 @@ function escapeXml(str: string): string {
     .replaceAll('"', '&quot;');
 }
 
+export type NetworkEdgeFilter = 'tactical' | 'all';
+
 export function renderTelemetryChart(
   container: HTMLElement,
   series: PlyTelemetry[],
@@ -24,12 +26,12 @@ export function renderTelemetryChart(
   metric: TelemetryMetric,
   onSelectPly: (ply: number) => void
 ): void {
-  const W = 540;
-  const H = 175;
-  const padL = 42;
+  const W = 560;
+  const H = 132;
+  const padL = 40;
   const padR = 14;
-  const padT = 16;
-  const padB = 26;
+  const padT = 10;
+  const padB = 20;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
 
@@ -157,44 +159,71 @@ export function renderNetworkGraph(
   graph: BoardGraphAnalysis,
   selectedSquare: Square | null,
   onHoverSquare: (sq: Square | null) => void,
-  onSelectSquare: (sq: Square) => void
+  onSelectSquare: (sq: Square) => void,
+  edgeFilter: NetworkEdgeFilter = 'tactical'
 ): void {
-  const W = 520;
-  const H = 220;
+  const W = 560;
+  const H = 152;
+  const WHITE_Y = 44;
+  const BLACK_Y = 108;
 
-  // Pick up to 14 highest-centrality non-pawn-clutter pieces (always keep kings + pieces with edges)
-  const important = graph.nodes
-    .filter((n) => n.centrality > 0 || n.type !== 'p')
-    .slice(0, 14);
+  const pickSideNodes = (color: 'w' | 'b'): PieceNode[] => {
+    const candidates = graph.nodes.filter(
+      (n) =>
+        n.color === color &&
+        (n.square === selectedSquare || n.type !== 'p' || n.attacksCount > 0 || n.attackedByCount > 0)
+    );
+    const ranked = [...candidates].sort((a, b) => {
+      const aPri =
+        (a.square === selectedSquare ? 500 : 0) +
+        (a.attacksCount + a.attackedByCount) * 20 +
+        (a.hanging ? 35 : 0) +
+        a.centrality * 3 +
+        Math.min(12, a.value);
+      const bPri =
+        (b.square === selectedSquare ? 500 : 0) +
+        (b.attacksCount + b.attackedByCount) * 20 +
+        (b.hanging ? 35 : 0) +
+        b.centrality * 3 +
+        Math.min(12, b.value);
+      return bPri - aPri || a.file - b.file;
+    });
+    // Cap at 9 per lane -> minimum horizontal pitch >= 56px on 468px span (zero overlap)
+    return ranked.slice(0, 9).sort((a, b) => a.file - b.file || a.rank - b.rank);
+  };
 
-  if (important.length === 0) {
+  const whiteNodes = pickSideNodes('w');
+  const blackNodes = pickSideNodes('b');
+
+  if (whiteNodes.length === 0 && blackNodes.length === 0) {
     container.innerHTML = `<div class="chart-empty">No active piece interactions.</div>`;
     return;
   }
 
-  const whiteNodes = important.filter((n) => n.color === 'w');
-  const blackNodes = important.filter((n) => n.color === 'b');
-
   const coords = new Map<Square, { x: number; y: number; node: PieceNode }>();
 
-  const placeArc = (list: PieceNode[], centerX: number, radiusX: number, dir: number) => {
+  const placeLane = (list: PieceNode[], y: number) => {
     const n = list.length;
+    const minX = 46;
+    const maxX = W - 46;
     list.forEach((node, idx) => {
-      const t = n === 1 ? 0.5 : idx / (n - 1);
-      const angle = (t - 0.5) * Math.PI * 0.78;
-      const x = centerX + dir * Math.cos(angle) * radiusX * 0.55;
-      const y = H / 2 + Math.sin(angle) * (H * 0.41);
+      const x = n === 1 ? W / 2 : minX + (idx / (n - 1)) * (maxX - minX);
       coords.set(node.square, { x, y, node });
     });
   };
 
-  // Place White on left column-arc, Black on right column-arc for instant bipartite clarity
-  placeArc(whiteNodes, 185, 145, -1);
-  placeArc(blackNodes, 335, 145, 1);
+  placeLane(whiteNodes, WHITE_Y);
+  placeLane(blackNodes, BLACK_Y);
 
-  const visibleEdges = graph.edges.filter(
-    (e) => coords.has(e.from) && coords.has(e.to)
-  );
+  const visibleEdges = graph.edges.filter((e) => {
+    if (!coords.has(e.from) || !coords.has(e.to)) return false;
+    if (e.kind === 'attack' || e.kind === 'xray') return true;
+    // Defenses (same-side green edges): hide at rest in 'tactical' mode; show for focused piece or in 'all' mode
+    if (edgeFilter === 'all') return true;
+    return Boolean(selectedSquare && (e.from === selectedSquare || e.to === selectedSquare));
+  });
+
+  const crossEdgeCount = visibleEdges.filter((e) => e.kind !== 'defend').length;
 
   const edgesSvg = visibleEdges
     .map((e) => {
@@ -202,7 +231,7 @@ export function renderNetworkGraph(
       const b = coords.get(e.to)!;
       const active =
         !selectedSquare || e.from === selectedSquare || e.to === selectedSquare;
-      const opacity = active ? 0.85 : 0.14;
+      const opacity = active ? (e.kind === 'defend' ? 0.78 : 0.88) : 0.14;
       const stroke =
         e.kind === 'attack'
           ? 'var(--danger)'
@@ -210,12 +239,17 @@ export function renderNetworkGraph(
           ? 'var(--success)'
           : 'var(--violet)';
       const dash = e.kind === 'xray' ? 'stroke-dasharray="4 3"' : '';
-      // Slight curve for same-side defense arcs so edges don't overlap vertically
       const sameSide = e.fromColor === e.toColor;
-      const mx = (a.x + b.x) / 2 + (sameSide ? (e.fromColor === 'w' ? -28 : 28) : 0);
-      const my = (a.y + b.y) / 2;
+      const span = Math.max(24, Math.abs(b.x - a.x));
+      const arcLift = Math.min(24, 10 + span * 0.08);
+      const mx = (a.x + b.x) / 2;
+      const my = sameSide
+        ? e.fromColor === 'w'
+          ? a.y + arcLift
+          : a.y - arcLift
+        : (a.y + b.y) / 2;
       return `<path d="M ${a.x.toFixed(1)} ${a.y.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}"
-        fill="none" stroke="${stroke}" stroke-width="${active ? 1.8 : 1.1}" opacity="${opacity}" ${dash}>
+        fill="none" stroke="${stroke}" stroke-width="${active ? 1.85 : 1}" opacity="${opacity}" ${dash}>
         <title>${e.from} ${e.kind}s ${e.to}${e.via ? ` (via ${e.via})` : ''}</title>
       </path>`;
     })
@@ -223,11 +257,13 @@ export function renderNetworkGraph(
 
   const nodesSvg = Array.from(coords.values())
     .map(({ x, y, node }) => {
-      const radius = 11 + Math.min(7, node.centrality * 1.1);
+      const radius = 12 + Math.min(2.5, node.centrality * 0.28);
       const glyph = PIECE_UNICODE[`${node.color}${node.type}`] ?? node.type.toUpperCase();
       const isSelected = selectedSquare === node.square;
       const strokeColor = node.hanging
         ? 'var(--danger)'
+        : node.overloaded
+        ? 'var(--warning)'
         : isSelected
         ? 'var(--accent)'
         : node.color === 'w'
@@ -235,21 +271,29 @@ export function renderNetworkGraph(
         : '#94a3b8';
       const fill = node.color === 'w' ? '#f8fafc' : '#1e293b';
       const textFill = node.color === 'w' ? '#0f172a' : '#f8fafc';
+      const sqY = node.color === 'w' ? y - radius - 5 : y + radius + 11;
 
       return `<g class="net-node" data-square="${node.square}" style="cursor:pointer">
         <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${radius.toFixed(1)}"
-          fill="${fill}" stroke="${strokeColor}" stroke-width="${isSelected || node.hanging ? 2.5 : 1.5}"/>
+          fill="${fill}" stroke="${strokeColor}" stroke-width="${isSelected || node.hanging || node.overloaded ? 2.5 : 1.5}"/>
         <text x="${x.toFixed(1)}" y="${(y + 4.5).toFixed(1)}" text-anchor="middle" font-size="14" fill="${textFill}">${glyph}</text>
-        <text x="${x.toFixed(1)}" y="${(y + radius + 10).toFixed(1)}" text-anchor="middle" class="svg-node-sq">${node.square}</text>
-        <title>${node.color === 'w' ? 'White' : 'Black'} ${node.type.toUpperCase()} on ${node.square} · Centrality ${node.centrality} · Attacks ${node.attacksCount} · Defenses ${node.defensesCount}${node.hanging ? ' · HANGING!' : ''}</title>
+        <text x="${x.toFixed(1)}" y="${sqY.toFixed(1)}" text-anchor="middle" class="svg-node-sq">${node.square}</text>
+        <title>${node.color === 'w' ? 'White' : 'Black'} ${node.type.toUpperCase()} on ${node.square} · Centrality ${node.centrality} · Attacks ${node.attacksCount} · Defenses ${node.defensesCount}${node.hanging ? ' · HANGING!' : ''}${node.overloaded ? ' · OVERLOADED!' : ''}</title>
       </g>`;
     })
     .join('');
 
+  const quietHint =
+    crossEdgeCount === 0 && visibleEdges.length === 0
+      ? `<text x="${W / 2}" y="${(WHITE_Y + BLACK_Y) / 2 + 3}" text-anchor="middle" class="svg-axis-label">Quiet position (0 cross-side attacks) — hover a piece to inspect defenses</text>`
+      : '';
+
   container.innerHTML = `
     <svg viewBox="0 0 ${W} ${H}" class="network-svg" role="img" aria-label="Piece interaction network">
-      <text x="16" y="16" class="svg-axis-label">WHITE NETWORK</text>
-      <text x="${W - 16}" y="16" text-anchor="end" class="svg-axis-label">BLACK NETWORK</text>
+      <text x="12" y="14" class="svg-axis-label">WHITE</text>
+      <text x="12" y="${H - 6}" class="svg-axis-label">BLACK</text>
+      <line x1="56" y1="${(WHITE_Y + BLACK_Y) / 2}" x2="${W - 14}" y2="${(WHITE_Y + BLACK_Y) / 2}" stroke="var(--chart-grid)" stroke-dasharray="3 3" opacity="0.65"/>
+      ${quietHint}
       ${edgesSvg}
       ${nodesSvg}
     </svg>
@@ -282,11 +326,11 @@ export function renderOpeningScatter(
   onSelect: (id: string) => void
 ): void {
   const W = 500;
-  const H = 240;
+  const H = 205;
   const padL = 44;
-  const padR = 18;
-  const padT = 20;
-  const padB = 34;
+  const padR = 16;
+  const padT = 16;
+  const padB = 30;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
 

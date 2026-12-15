@@ -3,6 +3,7 @@ import { playMoveSfx } from '../audio/sfx';
 import {
   renderNetworkGraph,
   renderTelemetryChart,
+  type NetworkEdgeFilter,
   type TelemetryMetric
 } from '../analytics/charts';
 import { computeGameTelemetry, type PlyTelemetry } from '../analytics/telemetry';
@@ -22,6 +23,7 @@ export class BoardLabView {
   private selectedSquare: Square | null = null;
   private hoverSquare: Square | null = null;
   private showNumbers = true;
+  private networkFilter: NetworkEdgeFilter = 'tactical';
 
   private boardView: ChessBoardView | null = null;
   private boardMount: HTMLElement | null = null;
@@ -189,9 +191,10 @@ export class BoardLabView {
               <button type="button" class="btn btn-ghost btn-sm" id="lab-next" title="Next Move (→)">▶</button>
               <button type="button" class="btn btn-ghost btn-sm" id="lab-last" title="End (End)">⏭</button>
             </div>
-            <div class="overlay-legend">
+            <div class="overlay-legend" id="lab-overlay-legend">
               <span class="leg-item"><span class="swatch sw-green"></span>White Control / Defense</span>
               <span class="leg-item"><span class="swatch sw-red"></span>Black Control / Attack</span>
+              <span class="leg-item"><span class="swatch sw-cyan"></span>Center Rays</span>
               <span class="leg-item"><span class="swatch sw-amber"></span>Contested</span>
               <span class="leg-item"><span class="swatch sw-violet"></span>Pin / X-Ray</span>
             </div>
@@ -225,8 +228,14 @@ export class BoardLabView {
 
           <div class="card">
             <div class="card-head-sm">
-              <h3>Piece Interaction Graph</h3>
-              <span class="muted-hint" id="lab-net-subtitle">Click or hover a piece node to filter board vectors</span>
+              <div>
+                <h3>Piece Interaction Graph</h3>
+                <span class="muted-hint" id="lab-net-subtitle">Click or hover a piece node to filter board vectors</span>
+              </div>
+              <div class="segmented" id="lab-net-filter-seg" role="group" aria-label="Network edge filter">
+                <button type="button" class="seg-btn active" data-net-filter="tactical">Tactical</button>
+                <button type="button" class="seg-btn" data-net-filter="all">+ Defenses</button>
+              </div>
             </div>
             <div id="lab-network-mount" class="chart-box"></div>
             <div id="lab-alerts-mount" class="alerts-strip"></div>
@@ -283,6 +292,13 @@ export class BoardLabView {
         this.importError.textContent = err ?? '';
       }
       if (!err && this.importPanel) this.importPanel.hidden = true;
+    });
+
+    this.container.querySelectorAll<HTMLButtonElement>('#lab-net-filter-seg .seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.networkFilter = (btn.dataset.netFilter as NetworkEdgeFilter) ?? 'tactical';
+        this.refreshNetwork();
+      });
     });
 
     this.container.querySelector('#lab-first')?.addEventListener('click', () => this.goToPly(0));
@@ -446,8 +462,13 @@ export class BoardLabView {
         this.selectedSquare = this.selectedSquare === sq ? null : sq;
         this.hoverSquare = null;
         this.refreshNetworkAndBoardHighlight();
-      }
+      },
+      this.networkFilter
     );
+
+    this.container.querySelectorAll<HTMLButtonElement>('#lab-net-filter-seg .seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.netFilter === this.networkFilter);
+    });
 
     const subtitle = this.container.querySelector('#lab-net-subtitle');
     if (subtitle) {
